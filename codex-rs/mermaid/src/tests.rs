@@ -193,6 +193,37 @@ fn entity_labels_keep_source_fallback() {
 }
 
 #[test]
+fn long_labels_wrap_instead_of_falling_back() {
+    // The issue repro: a label over the 40-column limit must still render.
+    let source = "flowchart TD\n    A[\"Receive the request and validate all required input fields\"] --> B[\"Return result\"]\n";
+    let rendered = render(source, /*max_width*/ 100).expect("long label should render");
+    assert!(rendered.contains("Receive"), "{rendered}");
+    assert!(rendered.contains("fields"), "{rendered}");
+    for line in rendered.lines() {
+        assert!(
+            UnicodeWidthStr::width(line) <= 100,
+            "line too wide: {line:?}"
+        );
+    }
+
+    // A literal `\n` means a line break, the same as `<br>`.
+    let escaped = "flowchart TD\n    A[\"Receive request\\nValidate all required input fields\"] --> B[\"Return result\"]\n";
+    let broken = "flowchart TD\n    A[\"Receive request<br>Validate all required input fields\"] --> B[\"Return result\"]\n";
+    assert_eq!(
+        render(escaped, /*max_width*/ 100),
+        render(broken, /*max_width*/ 100)
+    );
+
+    // A single word wider than the limit is broken by character, not rejected.
+    let unbroken = format!("flowchart TD\n    A[\"{}\"] --> B[End]\n", "x".repeat(120));
+    assert!(render(&unbroken, /*max_width*/ 200).is_ok());
+
+    // Wide CJK characters count as two columns each and still wrap.
+    let cjk = format!("flowchart TD\n    A[\"{}\"] --> B[End]\n", "宽".repeat(60));
+    assert!(render(&cjk, /*max_width*/ 200).is_ok());
+}
+
+#[test]
 fn flowchart_ampersands_preserve_statement_separators() {
     let source = "flowchart TD; A[R&D] -->|R&D| B[Review & confirm]; B --> C";
     assert_eq!(
@@ -406,15 +437,8 @@ fn source_graph_and_width_limits() {
     assert!(render(&format!("graph; {grouped}"), /*max_width*/ 200).is_ok());
     for source in [
         " ".repeat(16 * 1024 + 1),
-        format!("graph TD; A[{}]", "x".repeat(41)),
-        format!("graph; A -- {} --> B", "x".repeat(41)),
         format!("graph; A --> E; {grouped}"),
         format!("graph; {} --> B", ["A"; 25].join(" & ")),
-        format!("graph TD; A[\"{}\"]", "[]".repeat(21)),
-        format!("graph TD; A([{}])", "x".repeat(41)),
-        format!("graph TD; A[\"ok<br />{}\"]", "界".repeat(21)),
-        format!("graph TD; A -->|\"ok<br />{}\"| B", "界".repeat(21)),
-        format!("graph TD; A -->|\"one<br>{}<br>two\"| B", " ".repeat(41)),
         format!(
             "graph TD; {}",
             (0..17).map(|n| format!("N{n};")).collect::<String>()
@@ -422,6 +446,21 @@ fn source_graph_and_width_limits() {
         format!("graph TD; {}", "A-->B;".repeat(25)),
     ] {
         assert_eq!(render(&source, /*max_width*/ 200), Err(RenderError::Limit));
+    }
+    // Labels past the per-line limit now wrap and render instead of failing.
+    for source in [
+        format!("graph TD; A[{}]", "x".repeat(41)),
+        format!("graph; A -- {} --> B", "x".repeat(41)),
+        format!("graph TD; A[\"{}\"]", "[]".repeat(21)),
+        format!("graph TD; A([{}])", "x".repeat(41)),
+        format!("graph TD; A[\"ok<br />{}\"]", "界".repeat(21)),
+        format!("graph TD; A -->|\"ok<br />{}\"| B", "界".repeat(21)),
+        format!("graph TD; A -->|\"one<br>{}<br>two\"| B", " ".repeat(41)),
+    ] {
+        assert!(
+            render(&source, /*max_width*/ 200).is_ok(),
+            "should wrap: {source:?}"
+        );
     }
     for source in [
         format!(

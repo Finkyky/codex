@@ -232,19 +232,72 @@ fn multiline_label(label: &str) -> Result<String, RenderError> {
     let label = flowchart_label(label)?
         .replace("<br>", "\n")
         .replace("<br/>", "\n")
-        .replace("<br />", "\n");
+        .replace("<br />", "\n")
+        // Generated diagrams often carry literal `\n` instead of `<br>`; both mean a line break.
+        .replace("\\n", "\n");
     if label.trim().is_empty() {
         return Err(RenderError::Unsupported);
     }
     // Blank lines reserve space but must not paint spaces over an edge connector.
-    let lines = label
-        .split('\n')
-        .map(|line| {
-            check_label_content(line)?;
-            Ok(if line.trim().is_empty() { "" } else { line })
-        })
-        .collect::<Result<Vec<_>, RenderError>>()?;
+    let mut lines = Vec::new();
+    for line in label.split('\n') {
+        // Content is validated on the source line; width is validated per wrapped display line.
+        check_label_content(line)?;
+        if line.trim().is_empty() {
+            lines.push(String::new());
+        } else {
+            // Wrap here rather than rejecting the diagram: a long label is a layout problem, not
+            // unsupported syntax, and the caller keeps the source for copying either way.
+            for wrapped in wrap_label(line) {
+                check_label_width(&wrapped)?;
+                lines.push(wrapped);
+            }
+        }
+    }
     Ok(lines.join("\n"))
+}
+
+/// Split one label line into display lines no wider than `MAX_LABEL`, preferring word boundaries.
+/// Words longer than the limit are broken by character so no input can exceed it.
+fn wrap_label(line: &str) -> Vec<String> {
+    if UnicodeWidthStr::width(line) <= MAX_LABEL {
+        return vec![line.to_owned()];
+    }
+    let mut lines = Vec::new();
+    let mut current = String::new();
+    let mut current_width = 0;
+    for word in line.split_inclusive(' ') {
+        let word_width = UnicodeWidthStr::width(word);
+        if current_width + word_width <= MAX_LABEL {
+            current.push_str(word);
+            current_width += word_width;
+            continue;
+        }
+        if !current.is_empty() {
+            lines.push(current.trim_end().to_owned());
+            current.clear();
+            current_width = 0;
+        }
+        if word_width <= MAX_LABEL {
+            current.push_str(word);
+            current_width = word_width;
+            continue;
+        }
+        // A single word wider than the limit: break it at the last character that still fits.
+        for ch in word.chars() {
+            let ch_width = UnicodeWidthChar::width(ch).unwrap_or(0);
+            if current_width + ch_width > MAX_LABEL && !current.is_empty() {
+                lines.push(std::mem::take(&mut current));
+                current_width = 0;
+            }
+            current.push(ch);
+            current_width += ch_width;
+        }
+    }
+    if !current.trim_end().is_empty() {
+        lines.push(current.trim_end().to_owned());
+    }
+    lines
 }
 
 fn flowchart_label(label: &str) -> Result<&str, RenderError> {
@@ -270,7 +323,8 @@ pub(super) fn check_label(label: &str) -> Result<(), RenderError> {
     if label.trim().is_empty() {
         return Err(RenderError::Unsupported);
     }
-    check_label_content(label)
+    check_label_content(label)?;
+    check_label_width(label)
 }
 
 fn check_label_content(label: &str) -> Result<(), RenderError> {
@@ -298,6 +352,12 @@ fn check_label_content(label: &str) -> Result<(), RenderError> {
     {
         return Err(RenderError::Unsupported);
     }
+    Ok(())
+}
+
+/// The per-line width limit, applied after wrapping so a long label is a layout problem rather
+/// than a parse failure.
+fn check_label_width(label: &str) -> Result<(), RenderError> {
     if UnicodeWidthStr::width(label) > MAX_LABEL {
         return Err(RenderError::Limit);
     }

@@ -28,7 +28,13 @@ Flowchart node and edge labels may be enclosed in double quotes. Literal
 ampersands are supported in labels, as is printable punctuation after parsing.
 Quotes protect flowchart label delimiters such as brackets, pipes, and
 semicolons. Flowchart node and edge labels support `<br>`, `<br/>`, and `<br />` as
-line breaks. Other HTML and entity escapes remain unsupported.
+line breaks, and a literal `\n` is treated the same way. Other HTML and entity
+escapes remain unsupported.
+
+Flowchart labels wider than the per-line limit wrap automatically, preferring
+word boundaries and breaking a single over-long word by character. Wrapping
+happens at parse time, so the diagram renders instead of falling back to source
+and the caller still holds the original source for copying.
 
 These are explicit subsets, not complete Mermaid compatibility. Compound states,
 nested flowchart subgraphs, edges to subgraph IDs, subgraph-local directions,
