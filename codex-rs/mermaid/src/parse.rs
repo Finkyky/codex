@@ -85,6 +85,9 @@ pub(super) fn parse(header: &str, body: &[&str]) -> Result<Graph, RenderError> {
             }
             continue;
         }
+        if styling_directive(statement)? {
+            continue;
+        }
         let mut rest = statement;
         let mut from = nodes(&mut rest, &mut graph, block)?;
         while !rest.trim_start().is_empty() {
@@ -180,6 +183,52 @@ fn nodes(
         nodes.push(node(rest, graph, block)?);
     }
     Ok(nodes)
+}
+
+/// Styling directives cannot change terminal output: this crate emits no ANSI escapes and callers
+/// theme the diagram themselves. Accept them so a single color line cannot force the whole diagram
+/// back to source, but still require a well-formed target and properties so malformed lines keep
+/// source fallback instead of being silently dropped.
+fn styling_directive(statement: &str) -> Result<bool, RenderError> {
+    let Some((keyword, rest)) = statement.split_once([' ', '\t']) else {
+        return Ok(false);
+    };
+    if !matches!(keyword, "style" | "classDef" | "class" | "linkStyle") {
+        return Ok(false);
+    }
+    let rest = rest.trim_start();
+    let (target, properties) = match rest.split_once([' ', '\t']) {
+        Some((target, properties)) => (target, properties.trim()),
+        None => return Err(RenderError::Unsupported),
+    };
+    if properties.is_empty() {
+        return Err(RenderError::Unsupported);
+    }
+    let target_ok = match keyword {
+        // `linkStyle` targets an edge index or the `default` keyword.
+        "linkStyle" => target == "default" || target.bytes().all(|byte| byte.is_ascii_digit()),
+        // `style` and `class` take one or more comma-separated node IDs.
+        _ => target.split(',').all(is_styling_identifier),
+    };
+    let properties_ok = match keyword {
+        // `class` names its class instead of carrying `key:value` properties.
+        "class" => is_styling_identifier(properties),
+        // A directive without `key:value` properties has nothing to apply.
+        _ => properties.contains(':'),
+    };
+    if !target_ok || !properties_ok {
+        return Err(RenderError::Unsupported);
+    }
+    Ok(true)
+}
+
+fn is_styling_identifier(text: &str) -> bool {
+    !text.is_empty()
+        && text.len() <= MAX_LABEL
+        && text.as_bytes()[0].is_ascii_alphabetic()
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
 }
 
 fn node(rest: &mut &str, graph: &mut Graph, block: Option<usize>) -> Result<usize, RenderError> {

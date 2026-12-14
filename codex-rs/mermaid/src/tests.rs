@@ -193,6 +193,59 @@ fn entity_labels_keep_source_fallback() {
 }
 
 #[test]
+fn styling_directives_keep_the_diagram_rendered() {
+    // The issue repro: a single color directive must not fall back to raw source.
+    let plain = "flowchart TD\n    A[Start] --> B[Done]\n";
+    let styled = "flowchart TD\n    A[Start] --> B[Done]\n    style A fill:#10a37f,color:#fff\n";
+    assert_eq!(
+        render(styled, /*max_width*/ 100),
+        render(plain, /*max_width*/ 100)
+    );
+    for directive in [
+        "style A fill:#10a37f,color:#fff",
+        "style A,B fill:#333,stroke:#fff",
+        "classDef hot fill:#f00,stroke:#000",
+        "class A hot",
+        "class A,B hot",
+        "linkStyle 0 stroke:#f00",
+        "linkStyle default stroke:#f00",
+    ] {
+        let source = format!("flowchart TD\n    A[Start] --> B[Done]\n    {directive}\n");
+        assert_eq!(
+            render(&source, /*max_width*/ 100),
+            render(plain, /*max_width*/ 100),
+            "{directive}",
+        );
+    }
+}
+
+#[test]
+fn malformed_styling_directives_keep_source_fallback() {
+    for statement in [
+        // A bare target has no properties to apply.
+        "style A",
+        "classDef hot",
+        // `class` needs a class name after its targets.
+        "class A",
+        // Edge syntax must not be mistaken for a directive.
+        "class --> B",
+        "style --> B",
+        // Targets must be identifiers, not edges or shapes.
+        "style A[Start] fill:#fff",
+        "style --> fill:#fff",
+        "linkStyle first stroke:#f00",
+        "class A-B hot",
+    ] {
+        let source = format!("flowchart TD\n    A[Start] --> B[Done]\n    {statement}\n");
+        assert_eq!(
+            render(&source, /*max_width*/ 100),
+            Err(RenderError::Unsupported),
+            "{statement}",
+        );
+    }
+}
+
+#[test]
 fn flowchart_ampersands_preserve_statement_separators() {
     let source = "flowchart TD; A[R&D] -->|R&D| B[Review & confirm]; B --> C";
     assert_eq!(

@@ -30,10 +30,16 @@ Quotes protect flowchart label delimiters such as brackets, pipes, and
 semicolons. Flowchart node and edge labels support `<br>`, `<br/>`, and `<br />` as
 line breaks. Other HTML and entity escapes remain unsupported.
 
+Flowchart styling directives (`style`, `classDef`, `class`, `linkStyle`) are
+accepted and ignored, because the renderer emits no ANSI escapes and callers theme
+the diagram themselves. A directive still needs a well-formed target and
+`key:value` properties; otherwise the diagram keeps source fallback.
+
 These are explicit subsets, not complete Mermaid compatibility. Compound states,
 nested flowchart subgraphs, edges to subgraph IDs, subgraph-local directions,
 other shapes, sequence activation and parallel fragments,
-styling, front matter, directives, other HTML, escapes, combining/zero-width characters,
+styling other than the ignored flowchart directives above, front matter,
+directives, other HTML, escapes, combining/zero-width characters,
 and ligatures with non-additive widths return errors. Callers should retain source
 on any error; the library never returns a partial diagram.
 
